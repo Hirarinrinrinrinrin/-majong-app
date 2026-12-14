@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { v4 as uuidv4 } from 'uuid';
+import { DEFAULT_EVENT_TYPE, isValidEventType } from '@/lib/eventTypes';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,10 +73,13 @@ export async function GET(request) {
 
 export async function POST(request) {
     try {
-        const { date, name } = await request.json();
+        const { date, name, event_type = DEFAULT_EVENT_TYPE } = await request.json();
         const id = uuidv4();
 
         if (!date) return NextResponse.json({ error: 'Date is required' }, { status: 400 });
+        if (!isValidEventType(event_type)) {
+            return NextResponse.json({ error: '開催区分が正しくありません。' }, { status: 400 });
+        }
         // name is optional? User says "Event Name / Date". Assume both can be input.
 
         // Check duplicates for (date, name)
@@ -83,8 +87,8 @@ export async function POST(request) {
         // This implies name is important discriminator.
 
         try {
-            const stmt = db.prepare("INSERT INTO events (id, date, name, status, is_active) VALUES (?, ?, ?, 'scheduled', 0)");
-            stmt.run(id, date, name ? name.trim() : '');
+            const stmt = db.prepare("INSERT INTO events (id, date, name, status, is_active, event_type) VALUES (?, ?, ?, 'scheduled', 0, ?)");
+            stmt.run(id, date, name ? name.trim() : '', event_type);
         } catch (e) {
             if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') {
                 return NextResponse.json({ error: '同日・同名のイベントは既に登録されています。' }, { status: 409 });
@@ -100,7 +104,24 @@ export async function POST(request) {
 
 export async function PUT(request) {
     try {
-        const { id, status } = await request.json();
+        const { id, status, event_type } = await request.json();
+
+        // 開催区分の変更（登録時の選び間違いや、区分を導入する前に開催した合宿の付け直し）
+        if (event_type !== undefined) {
+            if (!isValidEventType(event_type)) {
+                return NextResponse.json({ error: '開催区分が正しくありません。' }, { status: 400 });
+            }
+            const event = db.prepare('SELECT status FROM events WHERE id = ?').get(id);
+            if (!event) {
+                return NextResponse.json({ error: 'イベントが見つかりません。' }, { status: 404 });
+            }
+            // 終了済みの区分を変えると年度累計が変わるので、成績の修正と同じ編集用パスワードを求める
+            if (event.status === 'finished' && !request.cookies.get('auth_edit_session')) {
+                return NextResponse.json({ error: '終了済みイベントの開催区分を変更するには、編集用パスワードでの認証が必要です。' }, { status: 403 });
+            }
+            db.prepare('UPDATE events SET event_type = ? WHERE id = ?').run(event_type, id);
+            return NextResponse.json({ success: true });
+        }
 
         if (status === 'active') {
             const trans = db.transaction(() => {

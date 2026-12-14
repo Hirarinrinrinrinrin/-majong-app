@@ -20,6 +20,7 @@ db.exec(`
     name TEXT,
     status TEXT DEFAULT 'finished', -- 'scheduled', 'active', 'finished'
     is_active INTEGER DEFAULT 0, -- Keeping for backward compatibility temporarily, but status is source of truth
+    event_type TEXT NOT NULL DEFAULT 'regular', -- 'regular'(通常開催) / 'camp'(合宿・累計対象外)
     UNIQUE(date, name)
   );
 
@@ -41,6 +42,11 @@ try {
 
 try {
   db.exec("ALTER TABLE events ADD COLUMN status TEXT DEFAULT 'finished'");
+} catch (e) { /* ignore if exists */ }
+
+// 開催区分。列が無い既存DBに足すと、登録済みのイベントはすべて通常開催になる
+try {
+  db.exec("ALTER TABLE events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'regular'");
 } catch (e) { /* ignore if exists */ }
 
 // Migrate existing data

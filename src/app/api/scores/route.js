@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { v4 as uuidv4 } from 'uuid';
+import { YEARLY_EVENT_TYPE } from '@/lib/eventTypes';
 
 export const dynamic = 'force-dynamic';
 
@@ -139,9 +140,10 @@ export async function GET(request) {
                     ) s
                     JOIN events e ON s.event_id = e.id
                     WHERE e.date BETWEEN ? AND ? AND e.is_active = 0
+                      AND e.event_type = ? -- 年度累計は通常開催のみ（合宿は参考成績として開催別アーカイブにだけ載る）
                     GROUP BY p_name
                     ORDER BY total DESC
-                `).all(startDate, endDate);
+                `).all(startDate, endDate, YEARLY_EVENT_TYPE);
 
             const parsedScores = scores.map(s => ({
                 ...s,
@@ -153,9 +155,11 @@ export async function GET(request) {
 
         if (type === 'yearly_events') {
             const events = db.prepare(`
-                    SELECT 
-                        e.id, 
+                    SELECT
+                        e.id,
                         e.date,
+                        e.name,
+                        e.event_type,
                         json_group_array(json_object(
                             'submitted_at', s.submitted_at,
                             'player_1_name', s.player_1_name, 'player_1_score', s.player_1_score, 'player_1_yakuman', s.player_1_yakuman,
@@ -216,6 +220,8 @@ export async function GET(request) {
                 return {
                     id: event.id,
                     date: event.date,
+                    name: event.name,
+                    event_type: event.event_type,
                     rankings
                 };
             });

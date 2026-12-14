@@ -1,11 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import EventTypeBadge from '@/app/_components/EventTypeBadge';
 
 // Read-only score viewer for members. Shows only finished events + cumulative
 // totals — the active (in-progress) event is intentionally never fetched here.
 // Reuses the same /api/scores endpoints the admin "年間成績レポート" tab uses;
 // those already exclude the active event via `is_active = 0`.
+// 合宿（event_type = 'camp'）は累計に入らず、開催別アーカイブに参考成績として出る。
 
 export default function ScoresPage() {
     const [loading, setLoading] = useState(true);
@@ -373,7 +375,7 @@ export default function ScoresPage() {
 
                         <div className="p-4 bg-blue-50 border border-blue-100 rounded text-xs text-blue-700 flex gap-2">
                             <span className="font-bold">Note:</span>
-                            <span>このランキングは「集計済（終了済み）」のイベントスコアのみを集計対象としています。現在開催中のイベントスコアは含まれません。</span>
+                            <span>このランキングは「集計済（終了済み）」の通常開催のスコアのみを集計対象としています。現在開催中のイベントと、合宿（開催別アーカイブに参考成績として掲載）は含まれません。</span>
                         </div>
                     </section>
                 )}
@@ -383,10 +385,14 @@ export default function ScoresPage() {
                         {yearlyEvents.length > 0 ? (
                             yearlyEvents.map((event) => (
                                 <div key={event.id} className="bg-white border border-gray-200 rounded shadow-sm">
-                                    <div className="px-6 py-4 bg-gray-50/50 border-b border-gray-200">
-                                        <h3 className="font-bold text-gray-900 text-sm">
-                                            📅 {event.date} {event.name && `- ${event.name}`}
+                                    <div className="px-6 py-4 bg-gray-50/50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                                        <h3 className="font-bold text-gray-900 text-sm flex flex-wrap items-center gap-2">
+                                            <span>📅 {event.date} {event.name && `- ${event.name}`}</span>
+                                            {event.event_type === 'camp' && <EventTypeBadge type="camp" />}
                                         </h3>
+                                        {event.event_type === 'camp' && (
+                                            <span className="badge bg-amber-50 text-amber-800 border border-amber-200">参考成績（累計対象外）</span>
+                                        )}
                                     </div>
                                     <div className="p-0">
                                         <RankingTable

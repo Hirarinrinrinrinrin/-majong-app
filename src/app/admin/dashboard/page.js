@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { calculateGameScores } from '@/lib/scoring';
+import { EVENT_TYPES, DEFAULT_EVENT_TYPE } from '@/lib/eventTypes';
+import EventTypeBadge from '@/app/_components/EventTypeBadge';
 
 // SQLite's CURRENT_TIMESTAMP stores "YYYY-MM-DD HH:MM:SS" in UTC with no
 // timezone suffix, so `new Date(...)` on it directly gets misread as local
@@ -45,6 +47,7 @@ export default function AdminDashboard() {
     // Event Registration State
     const [newEventDate, setNewEventDate] = useState('');
     const [newEventName, setNewEventName] = useState('');
+    const [newEventType, setNewEventType] = useState(DEFAULT_EVENT_TYPE);
 
     // Yakuman Editing State
     const [editingGameId, setEditingGameId] = useState(null);
@@ -297,7 +300,7 @@ export default function AdminDashboard() {
             const res = await fetch('/api/events', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ date: newEventDate, name: newEventName })
+                body: JSON.stringify({ date: newEventDate, name: newEventName, event_type: newEventType })
             });
             if (!res.ok) {
                 const err = await res.json();
@@ -305,6 +308,7 @@ export default function AdminDashboard() {
             }
             setNewEventDate('');
             setNewEventName('');
+            setNewEventType(DEFAULT_EVENT_TYPE);
             await loadData(); // refresh scheduled list
         } catch (err) {
             alert(err.message);
@@ -344,7 +348,10 @@ export default function AdminDashboard() {
 
     const finalizeEvent = async () => {
         if (!activeEvent) return;
-        if (confirm('現在の開催を終了し、年度累計に反映させますか？\n（この操作は取り消せません）')) {
+        const message = activeEvent.event_type === 'camp'
+            ? '現在の開催（合宿）を終了しますか？\n合宿の成績は年度累計には入らず、開催別アーカイブに参考成績として残ります。\n（この操作は取り消せません）'
+            : '現在の開催を終了し、年度累計に反映させますか？\n（この操作は取り消せません）';
+        if (confirm(message)) {
             await fetch('/api/events', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -609,6 +616,40 @@ export default function AdminDashboard() {
             setEditPasswordInput('');
         } catch (err) {
             setEditPasswordError('エラーが発生しました');
+        }
+    };
+
+    // 開催区分の変更（通常開催 ⇔ 合宿）。終了済みは累計が変わるので編集用パスワードが要る
+    const changeEventType = async (event, nextType) => {
+        if (event.status === 'finished' && !editUnlocked) {
+            setEditPasswordPrompt(true);
+            return;
+        }
+        const label = `${event.date}${event.name ? ` ${event.name}` : ''}`;
+        const message = nextType === 'camp'
+            ? `${label} を「${EVENT_TYPES.camp}」に変更しますか？\n年度累計（役満数・各種ランキングを含む）から外れ、開催別アーカイブの参考成績になります。`
+            : `${label} を「${EVENT_TYPES.regular}」に戻しますか？\n年度累計に含まれるようになります。`;
+        if (!confirm(message)) return;
+
+        try {
+            const res = await fetch('/api/events', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: event.id, event_type: nextType })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || '開催区分の変更に失敗しました');
+            }
+            setSelectedHistoryEvent({ ...event, event_type: nextType });
+            await Promise.all([
+                fetchHistory(),
+                fetchScheduledEvents(),
+                fetchActiveEvent(),
+                ...(fiscalYear ? [fetchYearlyRanking(fiscalYear), fetchYearlyEvents(fiscalYear)] : [])
+            ]);
+        } catch (e) {
+            alert(e.message);
         }
     };
 
@@ -1061,8 +1102,9 @@ export default function AdminDashboard() {
 
                                 {activeEvent ? (
                                     <div className="p-6">
-                                        <h2 className="text-xl font-bold text-gray-900 mb-6">
-                                            {activeEvent.date} {activeEvent.name && <span className="text-gray-600 ml-2 text-lg">/ {activeEvent.name}</span>}
+                                        <h2 className="text-xl font-bold text-gray-900 mb-6 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span>{activeEvent.date} {activeEvent.name && <span className="text-gray-600 ml-2 text-lg">/ {activeEvent.name}</span>}</span>
+                                            <EventTypeBadge type={activeEvent.event_type} />
                                         </h2>
 
                                         {/* Ranking */}
@@ -1174,6 +1216,18 @@ export default function AdminDashboard() {
                                                 required
                                             />
                                         </div>
+                                        <div>
+                                            <label className="block text-xs font-semibold text-gray-500 mb-1">開催区分</label>
+                                            <select
+                                                value={newEventType}
+                                                onChange={(e) => setNewEventType(e.target.value)}
+                                                className="input-field text-sm"
+                                            >
+                                                {Object.entries(EVENT_TYPES).map(([value, label]) => (
+                                                    <option key={value} value={value}>{label}</option>
+                                                ))}
+                                            </select>
+                                        </div>
                                         <div className="flex-1 min-w-[200px]">
                                             <label className="block text-xs font-semibold text-gray-500 mb-1">イベント名 (任意)</label>
                                             <input
@@ -1196,6 +1250,7 @@ export default function AdminDashboard() {
                                             <thead className="bg-gray-50 border-b border-gray-200">
                                                 <tr>
                                                     <th className="py-2 px-4 text-xs font-semibold text-gray-500">開催日</th>
+                                                    <th className="py-2 px-4 text-xs font-semibold text-gray-500">区分</th>
                                                     <th className="py-2 px-4 text-xs font-semibold text-gray-500">イベント名</th>
                                                     <th className="py-2 px-4 text-xs font-semibold text-gray-500 text-right">操作</th>
                                                 </tr>
@@ -1204,6 +1259,7 @@ export default function AdminDashboard() {
                                                 {scheduledEvents.map(event => (
                                                     <tr key={event.id} className="hover:bg-gray-50">
                                                         <td className="py-3 px-4 text-sm text-gray-900 font-mono">{event.date}</td>
+                                                        <td className="py-3 px-4"><EventTypeBadge type={event.event_type} /></td>
                                                         <td className="py-3 px-4 text-sm text-gray-900">{event.name || '-'}</td>
                                                         <td className="py-3 px-4 text-right">
                                                             <div className="flex justify-end gap-3 text-xs">
@@ -1225,7 +1281,7 @@ export default function AdminDashboard() {
                                                 ))}
                                                 {scheduledEvents.length === 0 && (
                                                     <tr>
-                                                        <td colSpan="3" className="py-8 text-center text-gray-400 text-sm">
+                                                        <td colSpan="4" className="py-8 text-center text-gray-400 text-sm">
                                                             登録済みのイベントはありません
                                                         </td>
                                                     </tr>
@@ -1425,7 +1481,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className="mt-4 p-4 bg-blue-50 border border-blue-100 rounded text-xs text-blue-700 flex gap-2">
                                         <span className="font-bold">Note:</span>
-                                        <span>このランキングは「集計済（終了済み）」のイベントスコアのみを集計対象としています。現在開催中のイベントスコアは含まれません。</span>
+                                        <span>このランキングは「集計済（終了済み）」の通常開催のスコアのみを集計対象としています。現在開催中のイベントと、合宿（開催別アーカイブに参考成績として掲載）は含まれません。</span>
                                     </div>
                                 </section>
                             )}
@@ -1438,11 +1494,16 @@ export default function AdminDashboard() {
                                             yearlyEvents.map((event) => (
                                                 <div key={event.id} id={`report-event-${event.id}`} className="bg-white border border-gray-200 rounded shadow-sm break-inside-avoid">
                                                     <div className="px-6 py-4 bg-gray-50/50 border-b border-gray-200 flex items-center justify-between">
-                                                        <h3 className="font-bold text-gray-900 text-sm">
-                                                            📅 {event.date} {event.name && `- ${event.name}`}
+                                                        <h3 className="font-bold text-gray-900 text-sm flex flex-wrap items-center gap-2">
+                                                            <span>📅 {event.date} {event.name && `- ${event.name}`}</span>
+                                                            {event.event_type === 'camp' && <EventTypeBadge type="camp" />}
                                                         </h3>
                                                         <div className="flex items-center gap-2">
-                                                            <span className="badge badge-inactive">集計済</span>
+                                                            {event.event_type === 'camp' ? (
+                                                                <span className="badge bg-amber-50 text-amber-800 border border-amber-200">参考成績（累計対象外）</span>
+                                                            ) : (
+                                                                <span className="badge badge-inactive">集計済</span>
+                                                            )}
                                                             <button
                                                                 onClick={() => exportToPDF(`report-event-${event.id}`, `${event.date}_${event.name || 'event'}_ranking`)}
                                                                 className="text-xs bg-white border border-gray-300 text-gray-700 px-2 py-1 rounded hover:bg-gray-50 transition-colors shadow-sm flex items-center gap-1"
@@ -1596,6 +1657,7 @@ export default function AdminDashboard() {
                                         <thead className="bg-gray-50 border-b border-gray-200">
                                             <tr>
                                                 <th className="py-3 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wide">日付</th>
+                                                <th className="py-3 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wide">区分</th>
                                                 <th className="py-3 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wide">ステータス</th>
                                                 <th className="py-3 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wide text-right">操作</th>
                                             </tr>
@@ -1603,7 +1665,11 @@ export default function AdminDashboard() {
                                         <tbody className="divide-y divide-gray-100">
                                             {events.map((event) => (
                                                 <tr key={event.id} className="hover:bg-gray-50 transition-colors">
-                                                    <td className="py-4 px-6 text-sm font-medium text-gray-900">{event.date}</td>
+                                                    <td className="py-4 px-6 text-sm font-medium text-gray-900">
+                                                        {event.date}
+                                                        {event.name && <span className="ml-2 font-normal text-gray-600">{event.name}</span>}
+                                                    </td>
+                                                    <td className="py-4 px-6"><EventTypeBadge type={event.event_type} /></td>
                                                     <td className="py-4 px-6">
                                                         {event.status === 'active' ? (
                                                             <span className="badge badge-active">受付中</span>
@@ -1624,7 +1690,7 @@ export default function AdminDashboard() {
                                                 </tr>
                                             ))}
                                             {events.length === 0 && (
-                                                <tr><td colSpan="3" className="p-12 text-center text-gray-400 text-sm">履歴がありません</td></tr>
+                                                <tr><td colSpan="4" className="p-12 text-center text-gray-400 text-sm">履歴がありません</td></tr>
                                             )}
                                         </tbody>
                                     </table>
@@ -1790,6 +1856,16 @@ export default function AdminDashboard() {
                                             {selectedHistoryEvent.name && <span className="text-gray-600 ml-2 text-sm">/ {selectedHistoryEvent.name}</span>}
                                         </h3>
                                         <p className="text-xs text-gray-500 mt-1">詳細レポート</p>
+                                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                                            <span className="text-xs text-gray-500">開催区分</span>
+                                            <EventTypeBadge type={selectedHistoryEvent.event_type} />
+                                            <button
+                                                onClick={() => changeEventType(selectedHistoryEvent, selectedHistoryEvent.event_type === 'camp' ? 'regular' : 'camp')}
+                                                className="text-xs text-blue-600 hover:text-blue-800 hover:underline"
+                                            >
+                                                {selectedHistoryEvent.event_type === 'camp' ? `「${EVENT_TYPES.regular}」に戻す` : `「${EVENT_TYPES.camp}」に変更`}
+                                            </button>
+                                        </div>
                                     </div>
                                     <div className="flex items-center gap-4">
                                         {editUnlocked ? (
